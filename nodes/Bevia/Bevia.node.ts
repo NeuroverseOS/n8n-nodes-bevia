@@ -111,11 +111,17 @@ export class Bevia implements INodeType {
         // same workflow read as one conversation, not confetti.
         const threadId = sourceId || `n8n:${sourceApp}:${emittedAt.slice(0, 10)}`;
 
+        // Wire contract (marketplace doctrine, 2026-07-27 — "a lane is
+        // a source, not a pipe"): the PLATFORM is the carrier (n8n,
+        // always), and the user's Source Label is the DECLARED SOURCE
+        // this workflow feeds. The engine counts distinct labels on
+        // the trial — the node just forwards them, never gates.
         const capture: IDataObject = {
           conversation: [
             { speaker: speakerLabel || 'user', text: content, emitted_at: emittedAt },
           ],
-          source_platform: sourceApp,
+          source_platform: 'n8n',
+          source_label: sourceApp,
           captured_at: nowIso,
           thread_id: threadId,
           source_kind: 'router',

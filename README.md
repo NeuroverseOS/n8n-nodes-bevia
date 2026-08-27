@@ -133,7 +133,7 @@ The **Bevia** node groups actions under three resources:
 | Map | Get Daily Pulse | `POST /compile-pulse` | the daily pulse — what to know today |
 | Map | Export Substrate | `POST /export-substrate` | a portable copy of your substrate |
 | Content | Send | `POST /zapier-intake` | sends content into the substrate |
-| Note | Add | `POST /zapier-action-update-org-memory` | files an observation / commitment / doctrine candidate |
+| Note | Add | `POST /zapier-action-update-org-memory` | files an observation / commitment / standing-principle candidate |
 
 Notes:
 

@@ -24,12 +24,12 @@ export const sendContentProperties: INodeProperties[] = [
     },
   },
   {
-    displayName: 'Source App',
+    displayName: 'Source Label',
     name: 'sourceApp',
     type: 'string',
     default: 'n8n',
     description:
-      'A label for where this came from (e.g. "trello-thread", "claude-session", "agent-notes"). Provider-agnostic.',
+      'The one source this workflow feeds (e.g. "trello-thread", "rss:myblog", "agent-notes"). Provider-agnostic. On the Bevia Local free trial the engine reads one source through n8n — this label is how it knows which; a license opens the rest.',
     displayOptions: {
       show: { resource: ['content'], operation: ['send'] },
     },

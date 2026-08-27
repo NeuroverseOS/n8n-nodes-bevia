@@ -30,9 +30,11 @@ export const addNoteProperties: INodeProperties[] = [
     default: 'observation',
     // Alphabetized by name to satisfy the option-ordering lint.
     options: [
+      // Display names are user-facing; values are the wire contract
+      // and stay stable so existing workflows keep working.
       { name: 'Commitment', value: 'commitment' },
-      { name: 'Doctrine', value: 'doctrine' },
       { name: 'Observation', value: 'observation' },
+      { name: 'Standing Principle', value: 'doctrine' },
     ],
     description: 'What kind of note this is.',
     displayOptions: {
