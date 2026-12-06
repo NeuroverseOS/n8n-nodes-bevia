@@ -1,24 +1,16 @@
-// BeviaTrigger.node.ts — polling trigger node.
+// BeviaTrigger.node.ts — "Bevia changed": starts a workflow when Bevia
+// names a new area of the map or writes a dossier again.
 //
-// Doctrine (ADR-0054, CLAUDE.md § Pull-not-push): n8n polls Bevia;
-// Bevia never pushes. On each poll this node reads
-// POST /trajectory-events (scope=pulse — the last 24h of changes to
-// the principal's map), filters to the selected event kind, dedupes
-// against the ids it has already emitted, and returns only new items.
+//   GET /changes/names?since=<time>  — the names of what changed since
+//                                      that time, and nothing else.
 //
-// Dedup + baseline:
-//   - `seenIds` is a bounded ring of trajectory_event ids already
-//     emitted. Ids come from the trajectory_event table and are
-//     stable across polls (compute-if-missing persists rows before
-//     re-fetching), so id-dedup is exact.
-//   - The FIRST live poll establishes a baseline (records the ids
-//     currently in the window and emits nothing) so activating a
-//     workflow does not replay up to 24h of history.
-//   - Manual/test execution returns the single most-recent matching
-//     event as a sample without advancing state, so the user can see
-//     the shape immediately.
+// Each item is { kind, name, at }: what changed, its name and when.
+// There is no text from the World, no ID and no link in it. A workflow
+// that wants to know more asks with the Ask Bevia action.
 //
-// Zero runtime dependencies — Node builtins + n8n-workflow only.
+// n8n polls on the schedule set on the node. The first poll only notes
+// the time; nothing from before the workflow was turned on is replayed.
+// The key must be paired with "Ask and send notes".
 
 import {
   type IDataObject,
@@ -26,122 +18,107 @@ import {
   type INodeType,
   type INodeTypeDescription,
   type IPollFunctions,
+  type JsonObject,
+  NodeApiError,
   NodeConnectionTypes,
+  NodeOperationError,
 } from 'n8n-workflow';
 
-import { triggerProperties } from './description';
+import { engineBase } from '../../credentials/BeviaEngineApi.credentials';
 
-interface BeviaCredentials {
-  apiToken: string;
-  baseUrl: string;
-}
+const CREDENTIAL = 'beviaEngineApi';
 
-interface TrajectoryEvent {
-  id: string;
-  event_kind: string;
-  subject_kind?: string;
-  subject_id?: string;
-  subject_label?: string | null;
-  magnitude?: number | null;
-  detected_at: string;
-  [key: string]: unknown;
-}
+/** A test run in the editor looks back this far, so there is something to see. */
+const TEST_LOOK_BACK_MS = 7 * 86_400_000;
+/** Bevia gives at most 200 of each kind per answer; read on at most this many times in one poll. */
+const MAX_PAGES = 10;
 
-interface TrajectoryEventsResponse {
-  ok?: boolean;
-  events?: TrajectoryEvent[];
-  [key: string]: unknown;
-}
-
-interface TriggerStaticData {
-  /** Ring of trajectory_event ids already emitted (dedup key). */
-  seenIds?: string[];
-  /** True once the first live poll has recorded a baseline. */
-  initialized?: boolean;
-}
-
-const SEEN_RING_LIMIT = 1000;
-
-function trimBase(baseUrl: string): string {
-  return baseUrl.replace(/\/+$/, '');
+interface ChangesAnswer {
+  changes?: Array<{ kind: string; name: string; at: string }>;
+  as_of?: string;
+  more?: boolean;
 }
 
 export class BeviaTrigger implements INodeType {
   description: INodeTypeDescription = {
     displayName: 'Bevia Trigger',
     name: 'beviaTrigger',
-    icon: 'file:beviaTrigger.svg',
+    icon: { light: 'file:bevia.svg', dark: 'file:bevia.dark.svg' },
     group: ['trigger'],
     version: 1,
-    subtitle: '={{"Event: " + $parameter["event"]}}',
-    description:
-      'Polls Bevia for changes to the map of your thinking — new territories, growth, dormancy, revival, continents, worldview shifts.',
+    description: 'Starts when Bevia names a new area of your map or writes a dossier again. Gives the name only.',
+    subtitle: 'Bevia changed',
     defaults: { name: 'Bevia Trigger' },
     polling: true,
     inputs: [],
     outputs: [NodeConnectionTypes.Main],
-    credentials: [{ name: 'beviaApi', required: true }],
-    properties: triggerProperties,
+    credentials: [{ name: CREDENTIAL, required: true }],
+    properties: [
+      {
+        displayName: 'Start On',
+        name: 'events',
+        type: 'multiOptions',
+        options: [
+          {
+            name: 'Dossier Updated',
+            value: 'dossier.updated',
+            description: 'Bevia wrote one of your dossiers again',
+          },
+          {
+            name: 'New Region',
+            value: 'region.new',
+            description: 'Bevia named a new area of your map',
+          },
+        ],
+        default: ['region.new', 'dossier.updated'],
+        required: true,
+        description:
+          'What starts the workflow. Each item carries the kind, the name and the time, and nothing from your World. The key must be paired with "Ask and send notes".',
+      },
+    ],
   };
 
   async poll(this: IPollFunctions): Promise<INodeExecutionData[][] | null> {
-    const staticData = this.getWorkflowStaticData('node') as TriggerStaticData;
-    const eventFilter = this.getNodeParameter('event', 'cluster_formed') as string;
-    const creds = (await this.getCredentials('beviaApi')) as unknown as BeviaCredentials;
-    const base = trimBase(creds.baseUrl);
+    const events = this.getNodeParameter('events', []) as string[];
+    if (!events.length) throw new NodeOperationError(this.getNode(), 'Choose at least one thing to start on.');
 
-    const response = (await this.helpers.httpRequest({
-      method: 'POST',
-      url: `${base}/trajectory-events`,
-      headers: {
-        Authorization: `Bearer ${creds.apiToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: { scope: 'pulse', offset: 0, limit: 200 },
-      json: true,
-    })) as TrajectoryEventsResponse;
-
-    const allEvents = Array.isArray(response?.events) ? response.events : [];
-
-    // Filter to the selected kind (or keep everything for 'all').
-    const matching = allEvents.filter(
-      (e) => e && typeof e.id === 'string' && (eventFilter === 'all' || e.event_kind === eventFilter),
-    );
-
-    // Oldest-first so the workflow receives events in the order they
-    // were detected.
-    matching.sort(
-      (a, b) => new Date(a.detected_at).getTime() - new Date(b.detected_at).getTime(),
-    );
-
-    // Manual / test execution: return the most recent matching event
-    // as a sample without touching persisted state.
-    if (this.getMode() === 'manual') {
-      if (matching.length === 0) return null;
-      const latest = matching[matching.length - 1];
-      return [[{ json: latest as unknown as IDataObject }]];
-    }
-
-    const seen = (staticData.seenIds ??= []);
-
-    const recordSeen = (ids: string[]): void => {
-      for (const id of ids) seen.push(id);
-      while (seen.length > SEEN_RING_LIMIT) seen.shift();
+    const creds = await this.getCredentials(CREDENTIAL);
+    const url = `${engineBase(creds.address, creds.port)}/changes/names`;
+    const ask = async (qs: IDataObject): Promise<ChangesAnswer> => {
+      try {
+        return (await this.helpers.httpRequestWithAuthentication.call(this, CREDENTIAL, {
+          method: 'GET',
+          url,
+          qs,
+          json: true,
+        })) as ChangesAnswer;
+      } catch (err) {
+        // Bevia's own reply (closed, key not taken, key may only send notes) is the message.
+        throw new NodeApiError(this.getNode(), err as JsonObject);
+      }
     };
 
-    // First live poll: record a baseline and emit nothing, so
-    // activation does not replay the existing window as "new".
-    if (!staticData.initialized) {
-      staticData.initialized = true;
-      recordSeen(matching.map((e) => e.id));
+    const state = this.getWorkflowStaticData('node') as { since?: string };
+    const testing = this.getMode() === 'manual';
+    let since = testing ? new Date(Date.now() - TEST_LOOK_BACK_MS).toISOString() : state.since;
+
+    // First poll: note the time Bevia gives and start from there.
+    if (!since) {
+      const head = await ask({});
+      state.since = head.as_of ?? new Date().toISOString();
       return null;
     }
 
-    const fresh = matching.filter((e) => !seen.includes(e.id));
-    if (fresh.length === 0) return null;
+    const found: IDataObject[] = [];
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const answer = await ask({ since, kinds: events.join(',') });
+      for (const c of answer.changes ?? []) found.push({ kind: c.kind, name: c.name, at: c.at });
+      if (answer.as_of) since = answer.as_of;
+      if (!answer.more) break;
+    }
+    // A test run never moves the place the live workflow reads on from.
+    if (!testing) state.since = since;
 
-    recordSeen(fresh.map((e) => e.id));
-
-    return [fresh.map((e) => ({ json: e as unknown as IDataObject }))];
+    return found.length ? [this.helpers.returnJsonArray(found)] : null;
   }
 }

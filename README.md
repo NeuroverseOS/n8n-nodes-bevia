@@ -1,169 +1,216 @@
 # n8n-nodes-bevia
 
-This is an [n8n community node](https://docs.n8n.io/integrations/community-nodes/).
-It lets you use [Bevia](https://bevia.co) in your n8n workflows.
+An [n8n community node](https://docs.n8n.io/integrations/community-nodes/)
+for [Bevia](https://bevia.co): private AI memory that runs on your own
+computer.
 
-Bevia builds a **map of your thinking** — the ideas, landmarks, and
-territories that emerge from the work you do across your tools and AI
-surfaces. This node is a coordination wire onto that map: read it,
-query it, export it, react to it changing, send new content into it,
-and file observations back.
+Bevia is a free desktop app for Mac and Windows. It reads what you point
+it at (notes, documents, AI chats, meetings, feeds) and keeps what they
+mean, each piece with a link back to its source and its date. Nothing is
+uploaded to us. This package connects an n8n workflow to it:
 
-**Bevia is the brain; n8n is the router.** This package is the surface
-that makes the wiring cheap.
+- **Send to Bevia**: send words in from any workflow (an email, a
+  meeting transcript, an RSS item, a form answer, a chat message), with
+  who said them, the date and a link to the source.
+- **Ask Bevia**: ask a question and get the answer with what it cited,
+  each with its source and date. The node can also be given to an n8n
+  AI Agent as a tool (self-hosted n8n allows community nodes as tools
+  when `N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE=true` is set).
+- **Bevia Trigger**: start a workflow when Bevia names a new area of
+  your map or updates a dossier. It gives the name only.
 
-It exposes two nodes:
+That is all it does. It does not read out your World, its map or its
+records. Bevia gives answers with citations, never the World itself.
 
-- **Bevia Trigger** — a polling trigger. n8n asks Bevia "what changed
-  on my map?" on a schedule and fires when a new territory forms, grows,
-  goes quiet, comes back, a continent forms, a worldview shifts, or a
-  territory gets promoted.
-- **Bevia** — actions that read the map (territories, changes,
-  landmarks, daily pulse), run a typed query, export your substrate,
-  send content into Bevia, or file a note/observation.
+## Self-hosted n8n only
 
-## Use it from an agent
+**Bevia runs on your computer, so n8n Cloud cannot reach it.** A
+workflow hosted on n8n Cloud has no path to a program on your computer,
+and Bevia does not open one. Use a self-hosted n8n:
 
-The same actions make this node a coordination wire for an **AI agent**,
-not just a person clicking through a workflow. An agent can:
+- **On the same computer as Bevia.** This is the simple case. The
+  address stays `http://127.0.0.1`.
+- **On your own other machine**, through Bevia's "Reach from my other
+  devices" switch (Settings → Keys). The switch works over a private
+  network that joins your own devices. Nothing goes through Bevia's
+  servers.
 
-- **Read the map before it acts** — call *Get Map*, *Query Map*, or
-  *Get What Changed* so its next step is grounded in what you've
-  actually been thinking about, not just the current prompt.
-- **React to the map changing** — put the **Bevia Trigger** ahead of an
-  agent step so a new territory or a worldview shift kicks off work.
-- **Write observations back** — call *Add a Note or Observation* (or
-  *Send Content*) so what the agent notices re-enters the substrate for
-  next time.
+Bevia has to be open, and the computer on and awake, for a workflow to
+get through.
 
-Read → act → write, on a shared map. That is the loop the node exists to
-close, whether the thing driving it is a human or a model.
+| | |
+|---|---|
+| Works with | Self-hosted n8n; Bevia newer than 0.3.54 |
+| Does not work with | n8n Cloud |
+| Account | None. No sign-up, no API key to buy |
+| Runtime dependencies | None |
+| License | MIT (this node). The Bevia app is free to use and not open source |
 
 ## Install
 
-### n8n.cloud / self-hosted via the GUI
+1. Get the free Bevia app at [bevia.co](https://bevia.co) (Mac or
+   Windows) and open it.
+2. In your self-hosted n8n: **Settings → Community Nodes → Install**,
+   then enter `n8n-nodes-bevia`.
 
-1. Open **Settings → Community Nodes** in your n8n instance.
-2. Click **Install**, paste `n8n-nodes-bevia`, accept the risk
-   notice (n8n requires it for any community node), and submit.
-3. Reload. The **Bevia Trigger** and **Bevia** nodes appear in
-   the node picker.
+## Connect
 
-### Self-hosted via the filesystem
+n8n pairs with Bevia the way a phone does: Bevia shows a one-time code,
+and n8n exchanges it for a key.
+
+1. In Bevia, open Settings → Into Bevia and find the **Connect n8n**
+   card. Choose how long the key lasts (1, 7, 30 or 90 days) and what
+   it may do ("Ask and send notes" or "Send notes only"), then press
+   Show a code. The card shows the code and the port.
+   - n8n on another machine: first turn on "Reach from my other
+     devices" (Settings → Keys). That page shows the address of your
+     computer on your private network.
+2. In n8n, create a **Bevia API** credential:
+   - **Engine Address**: `http://127.0.0.1` on the same computer. On
+     another machine, the address from "Reach from my other devices",
+     without `/phone`.
+   - **Port**: the port the card showed.
+   - **Pairing Code**: the code.
+   - **Permission**: "Ask and Send Notes" or "Send Notes Only".
+   - **Name in Bevia**: how this connection is listed in Bevia.
+3. Run a workflow. The first request swaps the code for the key. The
+   code is used up; n8n keeps the key.
+
+### What the key may do, and for how long
+
+- The key can send notes, or ask and send notes. Nothing else.
+- The choice you made on the card in Bevia decides what the key may do.
+  Asking for more in the credential does not add it.
+- The key ends on the date you chose (1, 7, 30 or 90 days), on the same
+  computer and on another machine alike. Renew it in Bevia, in Settings → Keys.
+- You can turn the key off in Bevia at any time (Settings → Keys). Turning off every key away from your computer turns off n8n's
+  key too, wherever n8n runs.
+- This needs a Bevia newer than 0.3.54. On an earlier Bevia, a key paired
+  on the same computer holds what the credential asks for and has no
+  end date.
+- When a key has ended or been turned off, the node fails with a message
+  saying so. Show a fresh code in Bevia and put it in the credential.
+
+## Send to Bevia
+
+| Field | What it is |
+|---|---|
+| Words | The words to send. |
+| Who Said It | Me, Someone Else (give the name), or Not Stated. Bevia takes this as stated and never guesses it. |
+| Date | When the words were said or written. Leave empty when the source gives none; Bevia still records when they came in. |
+| Source Link | A link back to where the words live. Bevia keeps the link, not a copy of the source. |
+| Source Name | The one source this workflow feeds, such as `email` or `rss:myblog`. |
+| Thread ID | The source's own ID for the thread or item. Words sent under the same ID are read as one source. Empty: one thread per source name per day. |
+
+The node returns Bevia's own reply. Sending never waits on reading:
+Bevia takes the words in first and reads them afterwards. If Bevia says
+it is busy, nothing was stored; turn on n8n's "Retry On Fail" for the
+node so the item is sent again.
+
+## Ask Bevia
+
+| Field | What it is |
+|---|---|
+| Question | The question. |
+
+The key must be allowed to ask. The node returns exactly what Bevia
+returns and adds nothing of its own:
+
+- `answer_md` / `answer_plain`: the answer.
+- `cited`: what the answer rests on. Each item has `said`, `source` and
+  `date`.
+- `general_said`: the lines Bevia said from general knowledge, kept
+  apart from what is about you.
+- `honest_gaps`, `narrower_questions`, `clarification`: present when
+  Bevia could not answer fully, or needs one thing from you first.
+- `no_answer_reason`: present when Bevia wrote no answer, with why.
+
+Bevia answers one question at a time. A second question sent while one
+is being answered gets a "still answering" reply; send it again. An
+answer can take up to about a minute.
+
+## Bevia Trigger
+
+Starts a workflow when something in Bevia changes.
+
+| Start On | When |
+|---|---|
+| New Region | Bevia named a new area of your map. |
+| Dossier Updated | Bevia wrote one of your dossiers again. |
+
+Each item is three fields and nothing else:
+
+- `kind`: `region.new` or `dossier.updated`.
+- `name`: the name of the area or the dossier.
+- `at`: when it happened.
+
+There is no text from your World in it, no ID and no link. To learn
+more, follow the trigger with **Ask Bevia** and ask about the name.
+
+n8n checks on the schedule you set on the node (Poll Times). The first
+check only notes the time: nothing from before you turned the workflow
+on is replayed. A test run in the editor looks back seven days so there
+is something to see.
+
+The key must be paired with "Ask and send notes". The trigger needs
+a Bevia newer than 0.3.54.
+
+## Example workflows
+
+- **Email into memory.** Email Trigger (IMAP) → Send to Bevia. Words:
+  the message text. Who Said It: Someone Else, with the sender's name.
+  Date: the message date. Source Name: `email`. Thread ID: the email's
+  thread ID, so replies are read as one conversation.
+- **A feed you follow.** RSS Feed Trigger → Send to Bevia. Words: the
+  item's text. Source Link: the item's link. Source Name:
+  `rss:<the feed>`.
+- **Meeting transcripts.** A webhook from your transcription tool → one
+  Send to Bevia per speaker turn, with the speaker's name, the meeting's
+  date and the meeting's ID as Thread ID.
+- **A morning question.** Schedule Trigger → Ask Bevia ("What did I
+  decide about the launch this week?") → send `answer_plain` and the
+  `cited` list to yourself by email or chat.
+- **When a new area appears.** Bevia Trigger (New Region) → Ask Bevia
+  ("What does my World hold about {{ $json.name }}?") → your note or
+  task app.
+- **An agent that checks your record.** AI Agent → Bevia as a tool,
+  operation Ask Bevia, so the agent can ask what you already wrote
+  before it answers.
+
+## What it does not do
+
+It has no action that lists or exports your World, its map or its
+records. The trigger tells a workflow that something changed and its
+name; it does not say what changed inside it.
+
+## Privacy
+
+- The node sends requests only to the Bevia address in the credential:
+  your own computer, or your own other machine.
+- It reads and writes no files and no environment variables.
+- It has no analytics and calls no other service.
+- Ask Bevia has Bevia write the answer with the AI you chose in the
+  Bevia app, under the limits you set there.
+
+## Develop
 
 ```bash
-cd ~/.n8n/custom
-npm install n8n-nodes-bevia
-# restart n8n
+npm ci
+npm run lint       # n8n's community-node rules
+npm run build      # compiles and copies the icons into dist/
+npm run dev        # runs n8n with this node loaded
 ```
 
-## Authenticate
+Releases are published to npm by GitHub Actions
+(`.github/workflows/publish.yml`) with a provenance statement.
 
-You authenticate with a single per-user Bevia API token pasted into the
-**Bevia API** credential. Mint an **n8n** token (a `bvex_n8n_…` token)
-from **Settings → Tokens → n8n** in your Bevia account. One n8n token
-covers everything this node does — the read/query/export/poll actions
-**and** the *Send Content* / *Add a Note* writes.
+## Help
 
-Paste the token into the credential's **API Token** field; the default
-base URL points at Bevia's production tenant
-(`https://api.bevia.co/functions/v1`) — change it only if you're running
-a self-hosted Bevia.
-
-> **Verify before publishing:** the single-credential story above relies
-> on the server-side auth change that lets an `n8n`-surface token
-> authenticate the read/poll endpoints (not only the intake/note
-> endpoints). Confirm that change is deployed on your Bevia tenant, then
-> test one read action and one write action with the same token before
-> relying on it. (On an older tenant that hasn't shipped that change,
-> reads would still require a separate MCP `bvma_…` token.)
-
-### Bevia Local (map on your own machine)
-
-Running **Bevia Local** instead of (or alongside) cloud? The Bevia node
-can send content straight into the engine on your machine — Slack,
-Gmail, Notion, anything an n8n workflow reads becomes part of your
-local map, and nothing touches Bevia's servers.
-
-1. In the node, set **Connect To → Bevia Local**.
-2. Create a **Bevia Local Engine** credential. In the Bevia desktop app
-   open **Apps → n8n → "Show a pairing code"** and copy the **Port**
-   and **Code** into the credential. The one-time code is exchanged for
-   a long-lived connection on first use.
-3. Use **Content → Send** — that's the supported operation on Local
-   today (map reads on Local are coming). If Bevia ever shows the
-   connection as un-paired, grab a fresh code and update the credential.
-
-Self-hosted n8n only: n8n Cloud cannot reach a machine on your desk.
-Host defaults to `127.0.0.1`; set a LAN address if n8n runs on another
-machine you control.
-
-## Trigger
-
-**Bevia Trigger** is a **polling** trigger — n8n polls Bevia on the
-schedule you set in the node's **Poll Times**; Bevia never pushes. Each
-poll reads the recent change stream for your map and emits only events
-the workflow hasn't seen yet (deduplicated by event id). The first poll
-after you activate a workflow records a baseline and emits nothing, so
-you don't get a backlog replayed at you.
-
-Pick what to react to in the **Event** dropdown:
-
-| Event | Fires when |
-| --- | --- |
-| New Territory Formed (default) | a new territory takes shape |
-| Territory Grew | a territory gains new evidence |
-| Territory Went Quiet | an active territory goes dormant |
-| Territory Came Back | a dormant territory reactivates |
-| Continent Formed | related territories cohere into a continent |
-| Worldview Shifted | a high-level worldview shifts |
-| Territory Promoted | a territory crosses the promotion threshold |
-| All Events | any of the above |
-
-## Actions
-
-The **Bevia** node groups actions under three resources:
-
-| Resource | Operation | Endpoint | What it returns / does |
-| --- | --- | --- | --- |
-| Map | Get Map | `POST /territories-readout` | the territories the map currently sees |
-| Map | Get What Changed | `POST /trajectory-events` | recent changes (new / grown / dormant / revived …) |
-| Map | Query Map | `POST /query-run` | a typed question over the map (recent moments, contradictions, grown territories, recent ideas, and more) |
-| Map | Get Landmarks | `POST /continent-landmarks-readout` | the landmark history for one continent (needs a Continent ID) |
-| Map | Get Daily Pulse | `POST /compile-pulse` | the daily pulse — what to know today |
-| Map | Export Substrate | `POST /export-substrate` | a portable copy of your substrate |
-| Content | Send | `POST /zapier-intake` | sends content into the substrate |
-| Note | Add | `POST /zapier-action-update-org-memory` | files an observation / commitment / standing-principle candidate |
-
-Notes:
-
-- **Query Map** takes a *Query* kind plus optional *Window* (`7d`,
-  `30d`, `24h`), *Result Count*, and *Extra Parameters* (JSON). Queries
-  that need an id (e.g. *Territory Detail*) take it via Extra Parameters,
-  e.g. `{"territory_id":"…"}`.
-- **Export Substrate** defaults to the *Raw (Portable Substrate Bundle)*
-  view. The first export requires **Acknowledge Export** to be on
-  (Bevia's one-time egress acknowledgment). Export is free at every tier.
-- The read actions are pure substrate reads (no AI billing). *Send* and
-  *Add* run Bevia's server-side pipeline, which is SPE-plumbed — the node
-  does no AI work itself.
-
-## Compatibility
-
-- **Minimum n8n version:** 1.40.0 (the node targets `n8nNodesApiVersion: 1`
-  and `n8n-workflow` ≥ 1.40.0).
-- **Node.js:** 18.10 or later (matches n8n's own runtime requirement).
-- The node uses only stable `n8n-workflow` APIs (`INodeType`,
-  `IExecuteFunctions`, `IPollFunctions`) and Node builtins — zero runtime
-  dependencies.
+- Bevia: [bevia.co](https://bevia.co) ·
+  [n8n guide](https://bevia.co/docs/n8n-integration)
+- Questions and bugs:
+  [issues](https://github.com/NeuroverseOS/n8n-nodes-bevia/issues)
 
 ## License
 
-MIT. Bevia is open about how the node wires together; the brain
-side (substrate, interpretation, doctrine) is the proprietary
-part.
-
-## Support
-
-- Spec: [`docs/specs/bevia-n8n-community-node.md`](https://github.com/NeuroverseOS/bevia-your-ai-co-pilot/blob/main/docs/specs/bevia-n8n-community-node.md)
-- Issues / questions: file an issue on the Bevia repo.
+[MIT](LICENSE)

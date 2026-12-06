@@ -1,58 +1,78 @@
 {
   "name": "n8n-nodes-bevia",
-  "version": "0.1.0",
-  "description": "Bevia community node \u2014 read the map of your thinking (territories, changes, landmarks, daily pulse), query it, export it, poll for map-change events, send content in, and file observations. A coordination wire for a person or an AI agent. Targets n8n.",
+  "version": "0.2.0",
+  "description": "Bevia community node for n8n: send notes, emails, transcripts and feeds from any workflow into Bevia, the private AI memory on your own computer, ask it questions and get answers with sources and dates, and start a workflow when Bevia names a new area or updates a dossier. Needs the free Bevia desktop app and a self-hosted n8n that can reach it; n8n Cloud cannot.",
   "license": "MIT",
-  "homepage": "https://github.com/NeuroverseOS/n8n-nodes-bevia-",
+  "homepage": "https://github.com/NeuroverseOS/n8n-nodes-bevia#readme",
   "author": {
     "name": "Bevia",
+    "email": "hello@bevia.co",
     "url": "https://bevia.co"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/NeuroverseOS/n8n-nodes-bevia-.git"
+    "url": "https://github.com/NeuroverseOS/n8n-nodes-bevia.git"
   },
   "keywords": [
     "n8n-community-node-package",
+    "n8n",
+    "n8n-nodes",
     "bevia",
-    "map",
-    "territories",
-    "coordination",
-    "polling",
-    "ai-agent"
+    "ai memory",
+    "second brain",
+    "notes",
+    "knowledge base",
+    "personal knowledge management",
+    "citations",
+    "sources",
+    "ask",
+    "local",
+    "private",
+    "self-hosted",
+    "local-first",
+    "ai agent tool",
+    "trigger"
   ],
   "engines": {
-    "node": ">=18.10"
+    "node": ">=20.19"
   },
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc && node scripts/copy-icons.mjs",
-    "dev": "tsc --watch",
-    "lint": "eslint nodes credentials --ext .ts",
-    "prepublishOnly": "npm run build"
+    "build": "n8n-node build",
+    "build:watch": "tsc --watch",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "release": "n8n-node release",
+    "prepublishOnly": "n8n-node prerelease"
   },
   "files": [
     "dist"
   ],
   "n8n": {
     "n8nNodesApiVersion": 1,
+    "strict": true,
     "credentials": [
-      "dist/credentials/BeviaApi.credentials.js",
-      "dist/credentials/BeviaLocalEngine.credentials.js"
+      "dist/credentials/BeviaEngineApi.credentials.js"
     ],
     "nodes": [
-      "dist/nodes/BeviaTrigger/BeviaTrigger.node.js",
-      "dist/nodes/Bevia/Bevia.node.js"
+      "dist/nodes/Bevia/Bevia.node.js",
+      "dist/nodes/BeviaTrigger/BeviaTrigger.node.js"
     ]
   },
   "devDependencies": {
+    "@n8n/node-cli": "^1.4.3",
     "@types/node": "^20.10.0",
-    "eslint": "^8.57.0",
-    "eslint-plugin-n8n-nodes-base": "^1.16.3",
+    "eslint": "^9.39.4",
     "n8n-workflow": "^1.40.0",
+    "prettier": "^3.8.3",
+    "release-it": "^20.2.0",
     "typescript": "^5.4.0"
   },
   "peerDependencies": {
     "n8n-workflow": "*"
+  },
+  "bugs": {
+    "url": "https://github.com/NeuroverseOS/n8n-nodes-bevia/issues"
   }
 }

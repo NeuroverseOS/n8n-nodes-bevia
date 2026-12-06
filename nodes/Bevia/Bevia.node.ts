@@ -1,261 +1,237 @@
-// Bevia.node.ts — action node.
+// Bevia.node.ts — two actions against the Bevia engine on the person's
+// own computer.
 //
-// Polymorphic Resource/Operation node. Each operation maps to a
-// single Bevia edge function call (always POST). The endpoints own
-// SPE charge/settle and governance; this node is a thin transport
-// shim usable by a person building a workflow OR by an AI agent
-// reading the map before acting and writing observations back.
+//   Send to Bevia  POST /intake/capture — the capture door the phone
+//                  page and every paired sensor use. Words, who said
+//                  them, the date and a link to the source.
+//   Ask Bevia      POST /query — the Ask door the phone page uses. The
+//                  answer with what it cited, general knowledge marked.
+//
+// This node is a transport. It composes nothing: each action returns
+// what the door returned. There is no action that reads the World, its
+// map or its records; Bevia gives answers with citations, never the
+// World itself.
 
 import {
   type IDataObject,
   type IExecuteFunctions,
+  type IHttpRequestOptions,
   type INodeExecutionData,
+  type INodeProperties,
   type INodeType,
   type INodeTypeDescription,
+  type JsonObject,
+  NodeApiError,
   NodeConnectionTypes,
+  NodeOperationError,
 } from 'n8n-workflow';
 
-import { actionProperties, OPERATION_ENDPOINT } from './description';
+import { engineBase } from '../../credentials/BeviaEngineApi.credentials';
 
-interface BeviaCredentials {
-  apiToken: string;
-  baseUrl: string;
-}
+const CREDENTIAL = 'beviaEngineApi';
 
-interface BeviaLocalCredentials {
-  host: string;
-  port: number;
-}
+/** The engine bounds one question at 75 seconds; wait a little longer so
+ *  its own "couldn't answer in time" reply is what the workflow sees. */
+const ASK_TIMEOUT_MS = 90_000;
 
-function trimBase(baseUrl: string): string {
-  return baseUrl.replace(/\/+$/, '');
-}
+const onlySend = { show: { operation: ['send'] } };
+const onlyAsk = { show: { operation: ['ask'] } };
 
-/** Merge a parsed JSON blob (or object) into a params bag. Silently
- *  ignores malformed JSON so a single bad expression never aborts the
- *  whole batch — the request still goes out with the typed params. */
-function mergeJsonParam(target: IDataObject, raw: unknown): void {
-  if (raw === undefined || raw === null || raw === '') return;
-  let parsed: unknown = raw;
-  if (typeof raw === 'string') {
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return;
-    }
-  }
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-    Object.assign(target, parsed as IDataObject);
-  }
-}
+const properties: INodeProperties[] = [
+  {
+    displayName: 'Operation',
+    name: 'operation',
+    type: 'options',
+    noDataExpression: true,
+    options: [
+      {
+        name: 'Ask Bevia',
+        value: 'ask',
+        description: 'Ask a question and get the answer with what it cited',
+        action: 'Ask bevia a question',
+      },
+      {
+        name: 'Send to Bevia',
+        value: 'send',
+        description: 'Send words in, with who said them, the date and a link to the source',
+        action: 'Send words to bevia',
+      },
+    ],
+    default: 'send',
+  },
+
+  // ── Send to Bevia ─────────────────────────────────────────────────
+  {
+    displayName: 'Words',
+    name: 'words',
+    type: 'string',
+    typeOptions: { rows: 6 },
+    default: '',
+    required: true,
+    description: 'The words to send: a note, a message, a conversation, a document',
+    displayOptions: onlySend,
+  },
+  {
+    displayName: 'Who Said It',
+    name: 'saidBy',
+    type: 'options',
+    options: [
+      { name: 'Me', value: 'me', description: 'These are your own words' },
+      { name: 'Not Stated', value: 'unstated', description: 'Send no speaker' },
+      { name: 'Someone Else', value: 'other', description: 'Name the person or thing that said them' },
+    ],
+    default: 'unstated',
+    description: 'Who said or wrote the words. Bevia takes this as stated and never guesses it.',
+    displayOptions: onlySend,
+  },
+  {
+    displayName: 'Their Name',
+    name: 'speakerName',
+    type: 'string',
+    default: '',
+    required: true,
+    description: 'The name of who said or wrote the words',
+    displayOptions: { show: { operation: ['send'], saidBy: ['other'] } },
+  },
+  {
+    displayName: 'Date',
+    name: 'date',
+    type: 'dateTime',
+    default: '',
+    description: 'When the words were said or written. Leave empty when the source gives no date; Bevia still records when they came in.',
+    displayOptions: onlySend,
+  },
+  {
+    displayName: 'Source Link',
+    name: 'sourceLink',
+    type: 'string',
+    default: '',
+    placeholder: 'https://…',
+    description: 'A link back to where the words live. Bevia keeps the link, not a copy of the source.',
+    displayOptions: onlySend,
+  },
+  {
+    displayName: 'Source Name',
+    name: 'sourceName',
+    type: 'string',
+    default: 'n8n',
+    required: true,
+    description: 'The one source this workflow feeds, for example "email", "rss:myblog" or "meeting notes"',
+    displayOptions: onlySend,
+  },
+  {
+    displayName: 'Thread ID',
+    name: 'threadId',
+    type: 'string',
+    default: '',
+    description: 'The source\'s own ID for the thread or item these words belong to. Words sent under the same ID are read as one source. Empty: one thread per source name per day.',
+    displayOptions: onlySend,
+  },
+
+  // ── Ask Bevia ─────────────────────────────────────────────────────
+  {
+    displayName: 'Question',
+    name: 'question',
+    type: 'string',
+    typeOptions: { rows: 3 },
+    default: '',
+    required: true,
+    description: 'The question to ask. The key must be paired with "Ask and send notes".',
+    displayOptions: onlyAsk,
+  },
+];
 
 export class Bevia implements INodeType {
   description: INodeTypeDescription = {
     displayName: 'Bevia',
     name: 'bevia',
-    icon: 'file:bevia.svg',
+    icon: { light: 'file:bevia.svg', dark: 'file:bevia.dark.svg' },
     group: ['transform'],
-    version: 1,
-    description:
-      'Read the map of your thinking (territories, changes, landmarks, daily pulse), query it, export it, send content in, and file observations. A coordination wire for a person or an AI agent.',
-    subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
+    version: 2,
+    description: 'Send words to your Bevia, or ask it a question and get the answer with what it cited',
+    subtitle: '={{$parameter["operation"] === "ask" ? "Ask Bevia" : "Send to Bevia"}}',
     defaults: { name: 'Bevia' },
     inputs: [NodeConnectionTypes.Main],
     outputs: [NodeConnectionTypes.Main],
-    credentials: [
-      {
-        name: 'beviaApi',
-        required: true,
-        displayOptions: { show: { connection: ['cloud'] } },
-      },
-      {
-        name: 'beviaLocalEngine',
-        required: true,
-        displayOptions: { show: { connection: ['local'] } },
-      },
-    ],
-    properties: actionProperties,
+    credentials: [{ name: CREDENTIAL, required: true }],
+    usableAsTool: true,
+    properties,
   };
 
   async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
     const items = this.getInputData();
     const out: INodeExecutionData[] = [];
-    const connection = this.getNodeParameter('connection', 0, 'cloud') as string;
-
-    // ── Bevia Local — send into the on-device map ─────────────────
-    // The engine's capture door (/intake/capture), authenticated with
-    // the paired sensor token the credential exchanged for its code.
-    // Same wire shape as every other Local sensor; the engine's
-    // normalizer + Pass 0 own everything downstream.
-    if (connection === 'local') {
-      const lc = (await this.getCredentials('beviaLocalEngine')) as unknown as BeviaLocalCredentials;
-      const lbase = `http://${lc.host}:${lc.port}`;
-      for (let i = 0; i < items.length; i++) {
-        const operation = this.getNodeParameter('operation', i) as string;
-        if (operation !== 'send') {
-          throw new Error(
-            `Bevia: "${operation}" is a Bevia Cloud operation. Bevia Local supports Content → Send today — map reads on Local are coming.`,
-          );
-        }
-        const content = this.getNodeParameter('content', i, '') as string;
-        const sourceApp = (this.getNodeParameter('sourceApp', i, 'n8n') as string) || 'n8n';
-        const sourceDate = this.getNodeParameter('sourceDate', i, '') as string;
-        const sourceId = this.getNodeParameter('sourceId', i, '') as string;
-        const sourceUrl = this.getNodeParameter('sourceUrl', i, '') as string;
-        const speakerLabel = this.getNodeParameter('speakerLabel', i, '') as string;
-
-        const nowIso = new Date().toISOString();
-        const emittedAt = sourceDate ? new Date(sourceDate).toISOString() : nowIso;
-        // Continuity default when no upstream id exists: one thread
-        // per (source app, calendar day) so a day's sends from the
-        // same workflow read as one conversation, not confetti.
-        const threadId = sourceId || `n8n:${sourceApp}:${emittedAt.slice(0, 10)}`;
-
-        // Wire contract (marketplace doctrine, 2026-07-27 — "a lane is
-        // a source, not a pipe"): the PLATFORM is the carrier (n8n,
-        // always), and the user's Source Label is the DECLARED SOURCE
-        // this workflow feeds. The engine counts distinct labels on
-        // the trial — the node just forwards them, never gates.
-        const capture: IDataObject = {
-          conversation: [
-            { speaker: speakerLabel || 'user', text: content, emitted_at: emittedAt },
-          ],
-          source_platform: 'n8n',
-          source_label: sourceApp,
-          captured_at: nowIso,
-          thread_id: threadId,
-          source_kind: 'router',
-        };
-        if (sourceUrl) capture.source_url = sourceUrl;
-
-        const response = await this.helpers.httpRequestWithAuthentication.call(
-          this,
-          'beviaLocalEngine',
-          {
-            method: 'POST',
-            url: `${lbase}/intake/capture`,
-            body: { capture },
-            json: true,
-          },
-        );
-        out.push({ json: response as IDataObject });
-      }
-      return [out];
-    }
-
-    // ── Bevia Cloud — the original edge-function surface ──────────
-    const creds = (await this.getCredentials('beviaApi')) as unknown as BeviaCredentials;
-    const base = trimBase(creds.baseUrl);
+    const creds = await this.getCredentials(CREDENTIAL);
+    const base = engineBase(creds.address, creds.port);
 
     for (let i = 0; i < items.length; i++) {
-      const operation = this.getNodeParameter('operation', i) as string;
-      const slug = OPERATION_ENDPOINT[operation];
-      if (!slug) {
-        throw new Error(`Bevia: unknown operation "${operation}"`);
+      try {
+        const operation = this.getNodeParameter('operation', i) as string;
+        let request: IHttpRequestOptions;
+
+        if (operation === 'send') {
+          const words = this.getNodeParameter('words', i, '') as string;
+          if (!words.trim()) throw new NodeOperationError(this.getNode(), 'There are no words to send.', { itemIndex: i });
+          const saidBy = this.getNodeParameter('saidBy', i, 'unstated') as string;
+          const date = this.getNodeParameter('date', i, '') as string;
+          const sourceLink = (this.getNodeParameter('sourceLink', i, '') as string).trim();
+          const sourceName = (this.getNodeParameter('sourceName', i, 'n8n') as string).trim() || 'n8n';
+          const givenThread = (this.getNodeParameter('threadId', i, '') as string).trim();
+
+          // Sent exactly as stated: 'user' is the person's own words (what the
+          // phone page sends); a name is that name; not stated sends none.
+          const turn: IDataObject = { text: words };
+          if (saidBy === 'me') turn.speaker = 'user';
+          if (saidBy === 'other') {
+            const name = (this.getNodeParameter('speakerName', i, '') as string).trim();
+            if (!name) throw new NodeOperationError(this.getNode(), 'Name who said the words, or choose "Not Stated".', { itemIndex: i });
+            turn.speaker = name;
+          }
+          // The words' own date only when one is given; never a guessed one.
+          if (date) {
+            const at = new Date(date);
+            if (Number.isNaN(at.getTime())) throw new NodeOperationError(this.getNode(), `"${date}" is not a date.`, { itemIndex: i });
+            turn.emitted_at = at.toISOString();
+          }
+
+          const now = new Date().toISOString();
+          // n8n is the carrier; Source Name is the one source this workflow
+          // feeds. The door requires it of a carrier.
+          const capture: IDataObject = {
+            conversation: [turn],
+            thread_id: givenThread || `n8n:${sourceName}:${now.slice(0, 10)}`,
+            captured_at: now,
+            source_platform: 'n8n',
+            source_label: sourceName,
+          };
+          if (sourceLink) capture.source_url = sourceLink;
+          request = { method: 'POST', url: `${base}/intake/capture`, body: { capture }, json: true };
+        } else if (operation === 'ask') {
+          const question = (this.getNodeParameter('question', i, '') as string).trim();
+          if (!question) throw new NodeOperationError(this.getNode(), 'There is no question to ask.', { itemIndex: i });
+          request = { method: 'POST', url: `${base}/query`, body: { question }, json: true, timeout: ASK_TIMEOUT_MS };
+        } else {
+          throw new NodeOperationError(this.getNode(), `Unknown operation "${operation}".`, { itemIndex: i });
+        }
+
+        let response: unknown;
+        try {
+          response = await this.helpers.httpRequestWithAuthentication.call(this, CREDENTIAL, request);
+        } catch (err) {
+          // Bevia's own reply (busy, paused, timed out, key not taken) is the message.
+          throw new NodeApiError(this.getNode(), err as JsonObject, { itemIndex: i });
+        }
+        // What the door returned, unchanged.
+        out.push({ json: response as IDataObject, pairedItem: { item: i } });
+      } catch (err) {
+        // Bevia's own reply and this node's own messages pass as they are.
+        const failure =
+          err instanceof NodeApiError || err instanceof NodeOperationError
+            ? err
+            : new NodeOperationError(this.getNode(), err as Error, { itemIndex: i });
+        if (!this.continueOnFail()) throw failure;
+        out.push({ json: { error: (err as Error).message }, pairedItem: { item: i } });
       }
-
-      // Build the per-operation request body. Each shape matches the
-      // verified server-side contract for the corresponding endpoint.
-      const body: IDataObject = {};
-
-      switch (operation) {
-        // ── Map reads ─────────────────────────────────────────
-        case 'getMap': {
-          const apertureId = this.getNodeParameter('apertureId', i, '') as string;
-          const includeArchived = this.getNodeParameter('includeArchived', i, false) as boolean;
-          if (apertureId) body.aperture_id = apertureId;
-          if (includeArchived) body.include_archived = true;
-          break;
-        }
-        case 'getChanges': {
-          body.scope = this.getNodeParameter('scope', i, 'pulse') as string;
-          body.limit = this.getNodeParameter('maxEvents', i, 200) as number;
-          break;
-        }
-        case 'runQuery': {
-          body.kind = this.getNodeParameter('kind', i, 'recent_moments') as string;
-          const params: IDataObject = {};
-          mergeJsonParam(params, this.getNodeParameter('extraParams', i, '{}'));
-          const window = this.getNodeParameter('window', i, '') as string;
-          const resultCount = this.getNodeParameter('resultCount', i, 0) as number;
-          if (window) params.window = window;
-          if (resultCount && resultCount > 0) params.limit = resultCount;
-          body.params = params;
-          break;
-        }
-        case 'getLandmarks': {
-          const continentId = this.getNodeParameter('continentId', i, '') as string;
-          if (!continentId) {
-            throw new Error('Bevia: Continent ID is required for Get Landmarks.');
-          }
-          body.continent_id = continentId;
-          body.per_territory_cap = this.getNodeParameter('perTerritoryCap', i, 6) as number;
-          break;
-        }
-        case 'getDailyPulse': {
-          body.quadrant = this.getNodeParameter('quadrant', i, 'briefing') as string;
-          break;
-        }
-        case 'exportSubstrate': {
-          const view = this.getNodeParameter('view', i, 'raw') as string;
-          body.view = view;
-          if (view === 'interpretive') {
-            body.format = this.getNodeParameter('format', i, 'chat') as string;
-          }
-          const since = this.getNodeParameter('since', i, '') as string;
-          if (since) body.since = since;
-          body.limit = this.getNodeParameter('maxRecords', i, 10000) as number;
-          if (this.getNodeParameter('acknowledge', i, false) as boolean) {
-            body.acknowledge = true;
-          }
-          break;
-        }
-
-        // ── Content intake ────────────────────────────────────
-        case 'send': {
-          body.content = this.getNodeParameter('content', i, '') as string;
-          body.source_app = this.getNodeParameter('sourceApp', i, 'n8n') as string;
-          const sourceDate = this.getNodeParameter('sourceDate', i, '') as string;
-          const sourceId = this.getNodeParameter('sourceId', i, '') as string;
-          const sourceUrl = this.getNodeParameter('sourceUrl', i, '') as string;
-          const speakerLabel = this.getNodeParameter('speakerLabel', i, '') as string;
-          if (sourceDate) body.source_date = sourceDate;
-          if (sourceId) body.source_id = sourceId;
-          if (sourceUrl) body.source_url = sourceUrl;
-          if (speakerLabel) body.speaker_label = speakerLabel;
-          break;
-        }
-
-        // ── Note write-back ───────────────────────────────────
-        case 'add': {
-          body.content = this.getNodeParameter('content', i, '') as string;
-          body.kind = this.getNodeParameter('kind', i, 'observation') as string;
-          body.source_app = this.getNodeParameter('sourceApp', i, 'n8n') as string;
-          const sourceUrl = this.getNodeParameter('sourceUrl', i, '') as string;
-          const sourceId = this.getNodeParameter('sourceId', i, '') as string;
-          const speakerLabel = this.getNodeParameter('speakerLabel', i, '') as string;
-          if (sourceUrl) body.source_url = sourceUrl;
-          if (sourceId) body.source_id = sourceId;
-          if (speakerLabel) body.speaker_label = speakerLabel;
-          break;
-        }
-
-        default:
-          throw new Error(`Bevia: unsupported operation "${operation}"`);
-      }
-
-      const response = await this.helpers.httpRequest({
-        method: 'POST',
-        url: `${base}/${slug}`,
-        headers: {
-          Authorization: `Bearer ${creds.apiToken}`,
-          'Content-Type': 'application/json',
-        },
-        body,
-        json: true,
-      });
-
-      out.push({ json: response as IDataObject });
     }
 
     return [out];
