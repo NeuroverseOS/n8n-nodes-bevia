@@ -1,12 +1,12 @@
 {
   "name": "n8n-nodes-bevia",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Bevia community node for n8n: send notes, emails, transcripts and feeds from any workflow into Bevia, the private AI memory on your own computer, ask it questions and get answers with sources and dates, and start a workflow when Bevia names a new area or updates a dossier. Needs the free Bevia desktop app and a self-hosted n8n that can reach it; n8n Cloud cannot.",
   "license": "MIT",
   "homepage": "https://github.com/NeuroverseOS/n8n-nodes-bevia#readme",
   "author": {
     "name": "Bevia",
-    "email": "hello@bevia.co",
+    "email": "kirsten@type5ops.com",
     "url": "https://bevia.co"
   },
   "repository": {
